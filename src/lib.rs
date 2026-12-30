@@ -253,8 +253,25 @@ pub extern "C" fn SDL_main(
             echo_no_panic!("Panic: {}", payload);
         }
     }));
-    // Empty args: brings up app picker.
-    match main([String::new()].into_iter()) {
+    // Forward the arguments that the Android side provides (MainActivity's
+    // getArguments()), exactly as the desktop binary forwards std::env::args().
+    // If nothing is provided, an empty argv[0] is still supplied, which brings
+    // up the app picker.
+    let mut args: Vec<String> = Vec::new();
+    if !argv.is_null() {
+        for i in 0..argc.max(0) as usize {
+            let ptr = unsafe { *argv.add(i) };
+            if ptr.is_null() {
+                args.push(String::new());
+            } else {
+                args.push(unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy().into_owned());
+            }
+        }
+    }
+    if args.is_empty() {
+        args.push(String::new());
+    }
+    match main(args.into_iter()) {
         Ok(termination) => {
             let code = termination.map_or(0, |result| result.exit_code());
             echo!("HyperHLE finished with status {code}");
@@ -304,7 +321,8 @@ pub fn main<T: Iterator<Item = String>>(args: T) -> Result<Option<GuestTerminati
     // that way, and the quick menu's "Exit emulator" uses the reverse. iOS
     // keeps its old behaviour, because there the forwarding entry point owns
     // the UI window.
-    let can_return_to_picker = cfg!(not(target_os = "ios"));
+    // Android: no app picker after a game ends. Exiting the game closes the app.
+    let can_return_to_picker = cfg!(not(any(target_os = "ios", target_os = "android")));
     loop {
         let result = run_session(next_args.into_iter(), returning_to_picker)?;
         if can_return_to_picker && matches!(result, Some(GuestTermination::ReturnToPicker)) {
