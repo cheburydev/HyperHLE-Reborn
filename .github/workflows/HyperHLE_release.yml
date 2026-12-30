@@ -11,14 +11,6 @@ on:
         description: Publish a HyperHLE release (after all builds succeed)
         type: boolean
         default: false
-  push:
-    branches: [ "trunk" ]
-    # Tags build too. `create` was used for this before, but it also fires
-    # for every new branch, which started a full duplicate build for each.
-    tags: [ "**" ]
-  pull_request:
-    branches: [ "trunk" ]
-
 env:
   CARGO_TERM_COLOR: always
   # A [release] commit on trunk requests the same release as a manual dispatch.
@@ -549,7 +541,8 @@ jobs:
 
   build-android:
     needs: [check-hyperhle-release]
-    if: ${{ !cancelled() }}
+    # Android is built by android-build.yml; this job is disabled here.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
