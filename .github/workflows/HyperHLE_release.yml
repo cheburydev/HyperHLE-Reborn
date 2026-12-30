@@ -34,10 +34,11 @@ concurrency:
 
 jobs:
   build-osx:
+    # Android-only build: this job is disabled.
+    if: ${{ false }}
     # Waits for check-hyperhle-release only to learn whether this build becomes
     # a release (and so gets fat LTO); that job is skipped for pull requests.
     needs: [check-hyperhle-release]
-    if: ${{ !cancelled() }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -218,6 +219,8 @@ jobs:
   # The full test suite, TestApp included. Its own job so it runs alongside the
   # release builds instead of before them on the same runner.
   test-macos:
+    # Android-only build: this job is disabled.
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -374,8 +377,9 @@ jobs:
           key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
 
   build-linux:
+    # Android-only build: this job is disabled.
+    if: ${{ false }}
     needs: [check-hyperhle-release]
-    if: ${{ !cancelled() }}
     # Keep the Linux bundle runnable on the Ubuntu 24.04 LTS glibc.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -847,11 +851,12 @@ jobs:
         fi
 
   build-win:
+    # Android-only build: this job is disabled.
+    if: ${{ false }}
     # Wait for check-hyperhle-release only to learn the
     # version a release build will be tagged with (for the installer), and
     # runs regardless.
     needs: [check-hyperhle-release]
-    if: ${{ !cancelled() }}
     runs-on: windows-2022
     timeout-minutes: 60
     env:
