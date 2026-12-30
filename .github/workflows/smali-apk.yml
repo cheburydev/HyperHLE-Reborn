@@ -1,0 +1,110 @@
+name: Smali APK
+
+# Mode "decompile": takes the latest Android build from "Build HyperHLE" and
+# unpacks its smali/resources into apk-src/ in this repo (run once).
+# Mode "rebuild" (default, also runs on push to apk-src/**): rebuilds the APK
+# from apk-src/ plus the native library and assets from that same build, signs
+# it, and uploads it as the artifact HyperHLE_Smali_APK.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: decompile (first run) or rebuild
+        type: choice
+        options: [rebuild, decompile]
+        default: rebuild
+  push:
+    branches: [ "trunk" ]
+    paths: [ "apk-src/**" ]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  smali-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APKTOOL_VERSION: 2.9.3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: trunk
+
+      - name: Decide mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=rebuild" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download apktool
+        run: |
+          mkdir -p tools
+          curl -fL -o tools/apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v${APKTOOL_VERSION}/apktool_${APKTOOL_VERSION}.jar"
+
+      - name: Download the base APK from the latest Android build
+        run: |
+          ART_ID=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=HyperHLE_Android_AArch64" --jq '[.artifacts[] | select(.expired==false)][0].id')
+          if [ -z "$ART_ID" ] || [ "$ART_ID" = "null" ]; then
+            echo "::error::No HyperHLE_Android_AArch64 artifact found. Run 'Build HyperHLE' first."
+            exit 1
+          fi
+          RUN_ID=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ART_ID}" --jq '.workflow_run.id')
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n HyperHLE_Android_AArch64 -D base
+          ls -la base
+
+      - name: Unpack the base APK
+        run: |
+          APK=$(ls base/*.apk | head -n1)
+          java -jar tools/apktool.jar d -f "$APK" -o decoded
+
+      - name: Decompile into apk-src (first run)
+        if: steps.mode.outputs.mode == 'decompile'
+        run: |
+          rm -rf apk-src
+          mkdir -p apk-src
+          cp -r decoded/smali* apk-src/
+          cp -r decoded/res apk-src/
+          cp decoded/AndroidManifest.xml decoded/apktool.yml apk-src/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk-src
+          git commit -m "Unpack base APK into apk-src [skip ci]"
+          git push origin trunk
+
+      - name: Rebuild APK from apk-src
+        if: steps.mode.outputs.mode == 'rebuild'
+        run: |
+          if [ ! -d apk-src ]; then
+            echo "::error::apk-src/ is missing. Run this workflow once with mode=decompile."
+            exit 1
+          fi
+          rm -rf build
+          cp -r apk-src build
+          # Native library, assets and unknown files come from the base build.
+          for d in lib assets unknown; do
+            [ -d "decoded/$d" ] && cp -r "decoded/$d" build/
+          done
+          java -jar tools/apktool.jar b build -o rebuilt-unsigned.apk
+
+          # Align, then sign with a keystore generated here.
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          "$BT/zipalign" -f -p 4 rebuilt-unsigned.apk rebuilt-aligned.apk
+          keytool -genkeypair -keystore sign.jks -storepass android -keypass android \
+            -alias hyperhle -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=HyperHLE smali build" -noprompt
+          "$BT/apksigner" sign --ks sign.jks --ks-pass pass:android --key-pass pass:android \
+            --ks-key-alias hyperhle --out HyperHLE-Smali.apk rebuilt-aligned.apk
+          ls -la HyperHLE-Smali.apk
+
+      - name: Upload patched APK
+        if: steps.mode.outputs.mode == 'rebuild'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperHLE_Smali_APK
+          path: HyperHLE-Smali.apk
